@@ -1,6 +1,18 @@
 import { Router, type Request, type Response } from "express";
+import { CurrencyAdapter } from "../service/currency/adapter";
+import { createCurrencyProxy } from "../service/currency/cache";
 
 const router = Router();
+
+const ApiService = {
+  getApiData: async (url: string, options: RequestInit) => {
+    const response = await fetch(url, options);
+    return { status: response.status, data: await response.json() };
+  }
+};
+
+const ProxiedApi = createCurrencyProxy(ApiService);
+
 
 const TARGET_API_BASE = "https://api.currencyfreaks.com/v2.0";
 
@@ -39,11 +51,27 @@ router.all(/.*/, async (req: Request, res: Response): Promise<void> => {
         : {}),
     };
 
-    const response = await fetch(targetURL.toString(), fetchOptions);
-    const data = await response.json();
+    let status;
+    let data;
 
-    res.status(response.status).json(data);
-    console.log(res.status(response.status).json(data));
+    if (req.method.toUpperCase() === "GET") {
+      const result = await ProxiedApi.getApiData(targetURL.toString(), fetchOptions);
+      status = result.status;
+      data = result.data;
+    } else {
+      const response = await fetch(targetURL.toString(), fetchOptions);
+      status = response.status;
+      data = await response.json();
+    }
+
+    let formattedData = data;
+    if (endpoint.includes("/rates/latest")) {
+      formattedData = CurrencyAdapter.formatRates(data);
+    } else if (endpoint.includes("/historical-data-limits")) {
+      formattedData = CurrencyAdapter.formatLimits(data);
+    }
+
+    res.status(status).json(formattedData);
   } catch (error) {
     if (error instanceof Error) {
       console.error(error.message);
